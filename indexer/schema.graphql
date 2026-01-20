@@ -1,9 +1,71 @@
-# Envio Indexer Schema
-# Day 5: TODO - 定义你的数据模型
+# indexer/schema.graphql 完整内容
+type MarginEvent @entity {
+  id: ID!
+  trader: String!
+  amount: BigInt!
+  eventType: String!
+  timestamp: Int!
+  txHash: String!
+}
 
-# 提示: 你可能需要定义以下实体:
-# 1. Trade (成交记录)
-# 2. Candle (K 线数据)
-# 3. Order (订单状态)
-# 4. Position (持仓信息)
-# 5. MarginEvent (保证金变动)
+type Order @entity {
+  id: ID!
+  trader: String!
+  isBuy: Boolean!
+  price: BigInt!
+  initialAmount: BigInt!
+  amount: BigInt!
+  status: String!
+  timestamp: Int!
+}
+
+type Trade @entity {
+  id: ID!
+  buyer: String!
+  seller: String!
+  price: BigInt!
+  amount: BigInt!
+  timestamp: Int!
+  txHash: String!
+  buyOrderId: BigInt!
+  sellOrderId: BigInt!
+}
+
+type Position @entity {
+  id: ID!  # trader address
+  trader: String!
+  size: BigInt!
+  entryPrice: BigInt!
+}
+type Candle @entity {
+  id: ID!  # "1m-timestamp"
+  resolution: String!
+  timestamp: Int!
+  openPrice: BigInt!
+  highPrice: BigInt!
+  lowPrice: BigInt!
+  closePrice: BigInt!
+  volume: BigInt!
+}
+type LatestCandle @entity {
+  id: ID!  # "1"
+  closePrice: BigInt!
+  timestamp: Int!
+}
+type FundingEvent @entity {
+  id: ID!
+  eventType: String!  # "GLOBAL_UPDATE" 或 "USER_PAID"
+  trader: String      # 仅 USER_PAID 时有值
+  cumulativeRate: BigInt
+  payment: BigInt     # 仅 USER_PAID 时有值
+  timestamp: Int!
+}
+type Liquidation @entity {
+  id: ID!
+  trader: String!
+  liquidator: String!
+  amount: BigInt!
+  fee: BigInt!
+  timestamp: Int!
+  txHash: String!
+}

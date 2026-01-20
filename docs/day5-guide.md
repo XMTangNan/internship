@@ -362,6 +362,7 @@ K2: [O=102, ...]  ← 继承 K1 的 close
 cd indexer && pnpm codegen && pnpm dev
 
 # 终端 3：启动 Keeper（价格服务）
+ echo "EXCHANGE_ADDRESS=0x..." > .env
 cd keeper && pnpm start
 
 # 终端 4：启动前端

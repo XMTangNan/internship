@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 一键启动 anvil、部署合约，最后把 anvil 留在前台（Ctrl+C 关闭）。
+# 适配：Windows Git Bash (MINGW64) 完整兼容，无sed/lsof报错
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,13 +26,15 @@ MOCK_EXPO="0"
 PRIVATE_KEY=$(cast wallet new | grep -i "Private Key" | awk '{print $3}')
 echo "Generated ephemeral deployer key: $PRIVATE_KEY"
 
+# ======== 修复点1：替换无效的lsof命令 → 改用Git Bash兼容的fuser查杀端口进程，消除lsof警告 ========
 # Kill any existing anvil processes using port 8545 to ensure clean slate
-lsof -ti:8545 | xargs kill -9 >/dev/null 2>&1 || true
+fuser -k "$PORT"/tcp >/dev/null 2>&1 || true
 pkill -f "anvil --" >/dev/null 2>&1 || true
 sleep 2
 
 echo "启动 anvil (chain-id=$CHAIN_ID, port=$PORT)..."
 # Reset log file
+mkdir -p "$ROOT_DIR/output/logs"
 echo "Starting Anvil..." > "$LOG_FILE"
 anvil --host 0.0.0.0 --chain-id "$CHAIN_ID" --port "$PORT" --block-time 1 >>"$LOG_FILE" 2>&1 &
 ANVIL_PID=$!
@@ -40,7 +43,7 @@ echo "anvil PID: $ANVIL_PID (日志: $LOG_FILE)"
 cleanup() {
   if ps -p "$ANVIL_PID" >/dev/null 2>&1; then
     echo "停止 anvil ($ANVIL_PID)..."
-    kill "$ANVIL_PID"
+    kill "$ANVIL_PID" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
@@ -110,7 +113,6 @@ EOF
     ABI_DEST_TS="$ROOT_DIR/frontend/onchain/ExchangeABI.ts"
     if [[ -f "$ABI_SOURCE" ]]; then
       # Extract only the 'abi' field from the JSON and wrap it in a TS export
-      # Use printf to avoid extra newlines between ] and as const
       printf "export const EXCHANGE_ABI = %s as const;\n" "$(jq -c '.abi' "$ABI_SOURCE")" > "$ABI_DEST_TS"
       echo "已生成 ABI 到 frontend/onchain/ExchangeABI.ts"
     fi
@@ -118,10 +120,8 @@ EOF
     # Update Indexer config.yaml
     INDEXER_CONFIG="$ROOT_DIR/indexer/config.yaml"
     if [[ -f "$INDEXER_CONFIG" ]]; then
-      # Use sed to replace the address (assuming standard formatting)
-      # We look for the line with the address and replace it
-      # Note: This is a simple replacement, assuming the file structure doesn't change drastically
-      sed -i '' "s/0x[a-fA-F0-9]\{40\}/$EXCHANGE_ADDR/" "$INDEXER_CONFIG"
+      # ======== 修复点2：根治sed致命报错 → 删除 -i '' 空参数，适配Git Bash的GNU sed ========
+      sed -i "s/0x[a-fA-F0-9]\{40\}/$EXCHANGE_ADDR/" "$INDEXER_CONFIG"
       echo "已更新 indexer/config.yaml (exchange=$EXCHANGE_ADDR)"
     else
       echo "未找到 indexer/config.yaml，跳过更新"

@@ -8,19 +8,18 @@ import "./MarginModule.sol";
 /// @notice Order placement and matching logic.
 /// @dev Day 2-3: 订单簿与撮合模块
 abstract contract OrderBookModule is MarginModule {
-
     /// @notice 下单
     /// @param isBuy 是否为买单
     /// @param price 价格
     /// @param amount 数量
     /// @param hintId 插入提示 (可选优化)
     /// @return 订单 ID
-    function placeOrder(bool isBuy, uint256 price, uint256 amount, uint256 hintId)
-        external
-        virtual
-        nonReentrant
-        returns (uint256)
-    {
+    function placeOrder(
+        bool isBuy,
+        uint256 price,
+        uint256 amount,
+        uint256 hintId
+    ) external virtual nonReentrant returns (uint256) {
         // TODO: 请实现此函数
         // 步骤:
         // 1. 检查 price > 0 && amount > 0
@@ -31,7 +30,35 @@ abstract contract OrderBookModule is MarginModule {
         // 6. 触发 OrderPlaced 事件
         // 7. 调用 _matchBuy 或 _matchSell 进行撮合
         // 8. 返回订单 ID
-        revert("Not implemented");
+        require(price > 0 && amount > 0, "invalid params");
+
+        _applyFunding(msg.sender);
+
+        require(
+            _countPendingOrders(msg.sender) < MAX_PENDING_ORDERS,
+            "too many pending orders"
+        );
+        _checkWorstCaseMargin(msg.sender);
+
+        orderIdCounter += 1;
+        uint256 orderId = orderIdCounter;
+        emit OrderPlaced(orderId, msg.sender, isBuy, price, amount);
+
+        Order memory incoming = Order(
+            orderId,
+            msg.sender,
+            isBuy,
+            price,
+            amount,
+            amount,
+            block.timestamp,
+            0
+        );
+
+        if (isBuy) _matchBuy(incoming, hintId);
+        else _matchSell(incoming, hintId);
+
+        return orderId;
     }
 
     /// @notice 取消订单
@@ -45,11 +72,36 @@ abstract contract OrderBookModule is MarginModule {
         // 4. 减少 pendingOrderCount
         // 5. 触发 OrderRemoved 事件
         // 6. 删除订单
+        Order storage o = orders[orderId];
+        require(o.id != 0, "order not found");
+        require(o.trader == msg.sender, "not your order");
+
+        if (o.isBuy) bestBuyId = _removeOrderFromList(bestBuyId, orderId);
+        else bestSellId = _removeOrderFromList(bestSellId, orderId);
+
+        pendingOrderCount[msg.sender]--;
+        emit OrderRemoved(orderId);
+        delete orders[orderId];
     }
 
     /// @notice 从链表中移除指定订单
-    function _removeOrderFromList(uint256 head, uint256 targetId) internal returns (uint256 newHead) {
+    function _removeOrderFromList(
+        uint256 head,
+        uint256 targetId
+    ) internal returns (uint256 newHead) {
         // TODO: 请实现此函数
+        if (head == targetId) return orders[head].next;
+
+        uint256 prev = head;
+        uint256 curr = orders[head].next;
+        while (curr != 0) {
+            if (curr == targetId) {
+                orders[prev].next = orders[curr].next;
+                break;
+            }
+            prev = curr;
+            curr = orders[curr].next;
+        }
         return head;
     }
 
@@ -65,63 +117,174 @@ abstract contract OrderBookModule is MarginModule {
         // 5. 更新双方订单剩余数量
         // 6. 如果卖单完全成交，移除并更新 bestSellId
         // 7. 如果 incoming 还有剩余，插入买单链表
+        while (incoming.amount > 0 && bestSellId != 0) {
+            Order storage head = orders[bestSellId];
+            if (incoming.price < head.price) break;
+
+            uint256 matched = Math.min(incoming.amount, head.amount);
+            _executeTrade(
+                incoming.trader,
+                head.trader,
+                incoming.id,
+                head.id,
+                matched,
+                head.price
+            ); // Day3 实现
+
+            incoming.amount -= matched;
+            head.amount -= matched;
+
+            if (head.amount == 0) {
+                uint256 nextHead = head.next;
+                uint256 removedId = head.id;
+                pendingOrderCount[head.trader]--;
+                delete orders[bestSellId];
+                bestSellId = nextHead;
+                emit OrderRemoved(removedId);
+            }
+        }
+
+        if (incoming.amount > 0) {
+            _insertBuy(incoming, hintId);
+            _checkWorstCaseMargin(incoming.trader); // Day2 可先实现成“结构化的骨架”
+        }
     }
 
     /// @notice 卖单撮合
-    function _matchSell(Order memory incoming, uint256 hintId) internal virtual {
+    function _matchSell(
+        Order memory incoming,
+        uint256 hintId
+    ) internal virtual {
         // TODO: 请实现此函数
         // 类似 _matchBuy，但方向相反
+        while (incoming.amount > 0 && bestBuyId != 0) {
+            Order storage head = orders[bestBuyId];
+            if (incoming.price > head.price) break;
+
+            uint256 matched = Math.min(incoming.amount, head.amount);
+            _executeTrade(
+                head.trader,
+                incoming.trader,
+                head.id,
+                incoming.id,
+                matched,
+                head.price
+            );
+
+            incoming.amount -= matched;
+            head.amount -= matched;
+
+            if (head.amount == 0) {
+                uint256 nextHead = head.next;
+                uint256 removedId = head.id;
+                pendingOrderCount[head.trader]--;
+                delete orders[bestBuyId];
+                bestBuyId = nextHead;
+                emit OrderRemoved(removedId);
+            }
+        }
+
+        if (incoming.amount > 0) {
+            _insertSell(incoming, hintId);
+            _checkWorstCaseMargin(incoming.trader);
+        }
     }
 
     /// @notice 插入买单到链表
     /// @dev Day 2: 维护价格优先级 (高价优先)
-    function _insertBuy(Order memory incoming, uint256 hintId) internal virtual {
+    function _insertBuy(
+        Order memory incoming,
+        uint256 hintId
+    ) internal virtual {
         // TODO: 请实现此函数
         // 步骤:
         // 1. 从 hint 或链表头开始
         // 2. 找到正确插入位置 (价格降序)
         // 3. 插入订单并更新链表指针
         // 4. 增加 pendingOrderCount
+        (uint256 prevId, uint256 currentId) = _startFromHint(
+            true,
+            incoming.price,
+            hintId
+        );
+
+        while (currentId != 0 && orders[currentId].price > incoming.price) {
+            prevId = currentId;
+            currentId = orders[currentId].next;
+        }
+        while (currentId != 0 && orders[currentId].price == incoming.price) {
+            prevId = currentId;
+            currentId = orders[currentId].next;
+        }
+
+        incoming.next = currentId;
+        orders[incoming.id] = incoming;
+
+        if (prevId == 0) bestBuyId = incoming.id;
+        else orders[prevId].next = incoming.id;
+
+        pendingOrderCount[incoming.trader]++;
     }
 
     /// @notice 插入卖单到链表
     /// @dev Day 2: 维护价格优先级 (低价优先)
-    function _insertSell(Order memory incoming, uint256 hintId) internal virtual {
+    function _insertSell(
+        Order memory incoming,
+        uint256 hintId
+    ) internal virtual {
         // TODO: 请实现此函数
         // 类似 _insertBuy，但价格升序
+        (uint256 prevId, uint256 currentId) = _startFromHint(
+            false,
+            incoming.price,
+            hintId
+        );
+
+        while (currentId != 0 && orders[currentId].price < incoming.price) {
+            prevId = currentId;
+            currentId = orders[currentId].next;
+        }
+        while (currentId != 0 && orders[currentId].price == incoming.price) {
+            prevId = currentId;
+            currentId = orders[currentId].next;
+        }
+
+        incoming.next = currentId;
+        orders[incoming.id] = incoming;
+
+        if (prevId == 0) bestSellId = incoming.id;
+        else orders[prevId].next = incoming.id;
+
+        pendingOrderCount[incoming.trader]++;
     }
 
     /// @notice 从 hint 位置开始遍历
-    function _startFromHint(bool isBuy, uint256 price, uint256 hintId) internal view virtual returns (uint256 prev, uint256 curr) {
+    function _startFromHint(
+        bool isBuy,
+        uint256 price,
+        uint256 hintId
+    ) internal view virtual returns (uint256 prev, uint256 curr) {
         // TODO: 请实现此函数
         if (hintId == 0) {
             return (0, isBuy ? bestBuyId : bestSellId);
         }
-        return (hintId, orders[hintId].next);
+
+        Order storage hint = orders[hintId];
+        require(hint.id != 0, "invalid hint");
+
+        if (isBuy) {
+            require(price <= hint.price, "hint too deep");
+            if (price == hint.price && hint.next != 0) {
+                require(orders[hint.next].price != price, "hint not last");
+            }
+        } else {
+            require(price >= hint.price, "hint too deep");
+            if (price == hint.price && hint.next != 0) {
+                require(orders[hint.next].price != price, "hint not last");
+            }
+        }
+
+        return (hintId, hint.next);
     }
 
-    /// @notice 清算用户
-    /// @dev Day 6: 强制平仓
-    function liquidate(address trader, uint256 amount) external virtual nonReentrant {
-        // TODO: 请实现此函数
-        // 步骤:
-        // 1. 检查不能自我清算
-        // 2. 检查标记价已设置
-        // 3. 应用资金费
-        // 4. 检查 canLiquidate(trader)
-        // 5. 清除用户挂单
-        // 6. 执行市价平仓
-        // 7. 计算并转移清算费
-        // 8. 触发 Liquidated 事件
-    }
-
-    /// @notice 清算卖单撮合 (市价)
-    function _matchLiquidationSell(Order memory incoming) internal {
-        // TODO: 请实现此函数
-    }
-
-    /// @notice 清算买单撮合 (市价)
-    function _matchLiquidationBuy(Order memory incoming) internal {
-        // TODO: 请实现此函数
-    }
 }

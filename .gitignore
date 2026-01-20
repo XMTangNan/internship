@@ -1,35 +1,34 @@
-# === System ===
+# === System (系统相关) ===
 .DS_Store
 *.log
 .env.local
 *.local
+.pnpm-store/
 
-# === Dependencies ===
+# === Dependencies (依赖相关) ===
 node_modules/
+contract/foundry.lock
+keeper/pnpm-lock.yaml
 
-# === Build Outputs ===
+# === Build Outputs (构建输出) ===
 dist/
 out/
 cache/
-
-# === Contract (Foundry) ===
-contract/lib/
-contract/broadcast/
-contract/cache/
 contract/out/
-
-# === Indexer (Envio) ===
+contract/cache/
+contract/broadcast/
 indexer/generated/
 
-# === Temporary/Debug ===
+# === Temporary/Debug (临时/调试文件) ===
 output/
 process/
-
-# === Verification Tools ===
 VERIFY_DAY_GUIDE.md
 
-# === IDE ===
+# === Module-Specific (模块专属忽略) ===
+keeper/.env
+contract/lib/
+frontend/onchain/ExchangeABI.ts
+
+# === IDE (编辑器配置) ===
 .vscode/
 .idea/
-
-frontend/onchain/ExchangeABI.ts
